@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/moby/buildkit/client/llb"
@@ -211,8 +213,8 @@ func buildPlanArgs(config Config) []string {
 	if config.Railpack.StartCmd != "" {
 		args = append(args, "--start-cmd", config.Railpack.StartCmd)
 	}
-	for k, v := range config.Railpack.Envs {
-		args = append(args, "-e", k+"="+v)
+	for _, k := range slices.Sorted(maps.Keys(config.Railpack.Envs)) {
+		args = append(args, "-e", k+"="+config.Railpack.Envs[k])
 	}
 	return args
 }

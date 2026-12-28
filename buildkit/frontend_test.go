@@ -1,6 +1,7 @@
 package buildkit
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/moby/buildkit/client/llb"
@@ -98,6 +99,19 @@ func TestBuildPlanArgs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Args are part of the plan step's cache key, so map iteration order must not leak
+// into them.
+func TestBuildPlanArgsSortsEnvs(t *testing.T) {
+	config := Config{
+		Railpack: RailpackConfig{Envs: map[string]string{"C": "3", "A": "1", "D": "4", "B": "2"}},
+	}
+	want := []string{"sugapack", "plan", "/src", "--out", "/out/plan.json", "-e", "A=1", "-e", "B=2", "-e", "C=3", "-e", "D=4"}
+
+	if got := buildPlanArgs(config); !slices.Equal(got, want) {
+		t.Errorf("buildPlanArgs() = %v, want %v", got, want)
 	}
 }
 
