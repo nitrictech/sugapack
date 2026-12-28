@@ -162,12 +162,24 @@ func TestPlanStepIsUniqueOnlyWithEnvs(t *testing.T) {
 
 func marshalPlanStep(t *testing.T, config Config) [][]byte {
 	t.Helper()
-	opts := append([]llb.RunOption{llb.Args(buildPlanArgs(config))}, planEnvOptions(config)...)
-	def, err := llb.Scratch().Run(opts...).Root().Marshal(t.Context(), llb.LinuxAmd64)
+	def, err := llb.Scratch().Run(planRunOptions(llb.Scratch(), config)...).Root().Marshal(t.Context(), llb.LinuxAmd64)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return def.Def
+}
+
+func TestEnvNamePattern(t *testing.T) {
+	for _, name := range []string{"API_TOKEN", "my-var", "1"} {
+		if !envNamePattern.MatchString(name) {
+			t.Errorf("%q is rejected, want accepted", name)
+		}
+	}
+	for _, name := range []string{"", "..", "../TOKEN", "GROUP/TOKEN", "A=B", "A\n"} {
+		if envNamePattern.MatchString(name) {
+			t.Errorf("%q is accepted, want rejected", name)
+		}
+	}
 }
 
 func TestPlanSourceDir(t *testing.T) {

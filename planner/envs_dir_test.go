@@ -42,3 +42,29 @@ func TestRunFailsWithoutEnvsDir(t *testing.T) {
 	err := Run(Options{SourceDir: source, OutputFile: out, EnvsDir: filepath.Join(source, "missing")})
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+// railpack quotes this variable's value when the script does not exist, and
+// planning then fails because nothing else matches the empty app.
+func TestRunRedactsValuesInFailureOutput(t *testing.T) {
+	envs := writeFixture(t, map[string]string{"RAILPACK_SHELL_SCRIPT": "private-marker\n"})
+	stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	require.NoError(t, err)
+	original := os.Stderr
+	os.Stderr = stderr
+	t.Cleanup(func() { os.Stderr = original })
+
+	runErr := Run(Options{SourceDir: t.TempDir(), OutputFile: filepath.Join(t.TempDir(), "plan.json"), EnvsDir: envs})
+
+	require.Error(t, runErr)
+	require.NotContains(t, runErr.Error(), "private-marker")
+	output, err := os.ReadFile(stderr.Name())
+	require.NoError(t, err)
+	require.NotContains(t, string(output), "private-marker")
+	require.Contains(t, string(output), "[RAILPACK_SHELL_SCRIPT] script not found")
+}
+
+func TestValueRedactor(t *testing.T) {
+	redactor := newValueRedactor(map[string]string{"SHORT": "20", "PREFIX": "token", "LONG": "token-extended"})
+
+	require.Equal(t, "node 20 [LONG] [PREFIX]", redactor.Replace("node 20 token-extended token"))
+}

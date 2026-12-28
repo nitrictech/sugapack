@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -24,6 +25,10 @@ const defaultConfigFile = "sugapack.json"
 
 // planEnvsDir is where the plan step finds the railpack.envs secrets.
 const planEnvsDir = "/run/secrets/railpack-envs"
+
+// envNamePattern matches the names railpack accepts. Each one becomes a file name
+// in planEnvsDir, so it must not contain a path.
+var envNamePattern = regexp.MustCompile(`^[A-Za-z0-9_+-]+$`)
 
 // Build is the BuildKit frontend entry point, called by the gateway gRPC server.
 func Build(ctx context.Context, c client.Client) (*client.Result, error) {
@@ -42,6 +47,11 @@ func Build(ctx context.Context, c client.Client) (*client.Result, error) {
 
 	if config.Repo == "" {
 		return nil, fmt.Errorf("repo is required in config")
+	}
+	for name := range config.Railpack.Envs {
+		if !envNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("invalid variable name %q in railpack.envs: use only letters, numbers, _, + and -", name)
+		}
 	}
 	if config.Ref == "" {
 		config.Ref = "main"
@@ -158,15 +168,6 @@ func fetchGitSource(config Config) llb.State {
 // generatePlan runs `sugapack plan` (embedded railpack) on the git-fetched source.
 // The binary calls core.GenerateBuildPlan() as a Go library — no separate railpack CLI needed.
 func generatePlan(ctx context.Context, c client.Client, sourceState llb.State, config Config, platform specs.Platform) (*plan.BuildPlan, error) {
-	sourceDir := planSourceDir(config)
-
-	runOpts := []llb.RunOption{
-		llb.Args(buildPlanArgs(config)),
-		llb.WithCustomName("[sugapack] generating railpack plan"),
-		llb.AddMount(sourceDir, sourceState, llb.Readonly),
-	}
-	runOpts = append(runOpts, planEnvOptions(config)...)
-
 	// Use the same image as the frontend (it contains both the frontend binary and railpack CLI).
 	// The "source" opt is the image reference buildkitd resolved for this frontend.
 	plannerImage := c.BuildOpts().Opts["source"]
@@ -175,7 +176,7 @@ func generatePlan(ctx context.Context, c client.Client, sourceState llb.State, c
 	}
 
 	planState := llb.Image(plannerImage, llb.Platform(platform)).
-		Run(runOpts...).
+		Run(planRunOptions(sourceState, config)...).
 		AddMount("/out", llb.Scratch())
 
 	def, err := planState.Marshal(ctx, llb.Platform(platform))
@@ -208,6 +209,16 @@ func generatePlan(ctx context.Context, c client.Client, sourceState llb.State, c
 	}
 
 	return buildPlan, nil
+}
+
+// planRunOptions defines the step that runs `sugapack plan` on the source.
+func planRunOptions(sourceState llb.State, config Config) []llb.RunOption {
+	opts := []llb.RunOption{
+		llb.Args(buildPlanArgs(config)),
+		llb.WithCustomName("[sugapack] generating railpack plan"),
+		llb.AddMount(planSourceDir(config), sourceState, llb.Readonly),
+	}
+	return append(opts, planEnvOptions(config)...)
 }
 
 // planSourceDir names the mount after the repo or context directory, because

@@ -71,7 +71,7 @@ The "Dockerfile" input is a JSON config:
     "buildCmd": "npm run build",
     "startCmd": "npm start",
     "envs": {
-      "NODE_ENV": ""
+      "API_TOKEN": ""
     }
   }
 }
@@ -91,15 +91,22 @@ The "Dockerfile" input is a JSON config:
 
 Every key in `railpack.envs` names a BuildKit secret that plan generation and
 the build steps read, so pass each one with `--secret` or the build fails with
-`secret NAME: not found`. They are not set in the final image.
+`secret NAME: not found`. They are not
+copied into the final image's environment, though railpack may set its own value
+for a variable of the same name, such as `NODE_ENV=production` for Node apps.
 
 ```bash
-NODE_ENV=production buildctl build ... --secret id=NODE_ENV,env=NODE_ENV
+API_TOKEN=... buildctl build ... --secret id=API_TOKEN,env=API_TOKEN
 ```
 
 - Only the names in `railpack.envs` are used, for the plan and for the build
   steps. Values come from `--secret`, so leave them empty in the config
-  (`"NODE_ENV": ""`). The config is not a place for secrets.
+  (`"API_TOKEN": ""`). The config is not a place for secrets.
+- Variables that configure railpack, such as `RAILPACK_BUILD_CMD` and
+  `RAILPACK_START_CMD`, become part of the plan, so their values can appear in
+  build steps and in the image. Do not put secrets in them.
+- Values of four characters or more are replaced with the variable's name in
+  railpack's planning messages.
 - An empty value in the config still needs a secret: it means "use the secret",
   not "no value".
 - A variable whose secret is itself empty is left unset in the plan and the build

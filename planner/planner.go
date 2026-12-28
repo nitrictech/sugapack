@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/railwayapp/railpack/core"
@@ -63,10 +65,14 @@ func Run(opts Options) error {
 	}
 
 	result, err := GenerateBuildPlan(a, env, genOpts, DefaultProviders())
+	redactor := newValueRedactor(env.Variables)
+	for i := range result.Logs {
+		result.Logs[i].Msg = redactor.Replace(result.Logs[i].Msg)
+	}
 	printRailpackLogs(os.Stderr, result.Logs)
 	if err != nil {
 		// Transient failure (e.g. mise could not be reached), worth retrying.
-		return fmt.Errorf("plan generation failed, this may be transient: %w", err)
+		return fmt.Errorf("plan generation failed, this may be transient: %s", redactor.Replace(err.Error()))
 	}
 	if !result.Success {
 		return fmt.Errorf("plan generation failed: %s", railpackErrorSummary(result.Logs))
@@ -90,6 +96,33 @@ func Run(opts Options) error {
 
 	fmt.Fprintf(os.Stderr, "Plan written to %s\n", opts.OutputFile)
 	return nil
+}
+
+// minRedactedLength keeps values like "1" or "20" readable. Replacing them would
+// garble unrelated text such as version numbers.
+const minRedactedLength = 4
+
+// newValueRedactor replaces variable values with the variable's name in brackets.
+// railpack quotes some values in its messages, and variables may be secrets.
+func newValueRedactor(variables map[string]string) *strings.Replacer {
+	values := map[string]string{}
+	for name, value := range variables {
+		// railpack trims a value before using it.
+		if value = strings.TrimSpace(value); len(value) >= minRedactedLength {
+			values[value] = "[" + name + "]"
+		}
+	}
+
+	// The replacer prefers earlier pairs, so a value that starts with another
+	// value has to come first.
+	longestFirst := slices.SortedFunc(maps.Keys(values), func(a, b string) int {
+		return len(b) - len(a)
+	})
+	var pairs []string
+	for _, value := range longestFirst {
+		pairs = append(pairs, value, values[value])
+	}
+	return strings.NewReplacer(pairs...)
 }
 
 // loadEnvsDir adds the variables stored in dir to env. Empty values are skipped,
