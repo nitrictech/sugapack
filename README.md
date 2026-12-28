@@ -100,7 +100,10 @@ NODE_ENV=production buildctl build ... --secret id=NODE_ENV,env=NODE_ENV
 - Only the names in `railpack.envs` are used, for the plan and for the build
   steps. Values come from `--secret`, so leave them empty in the config
   (`"NODE_ENV": ""`). The config is not a place for secrets.
-- A variable whose secret is empty is ignored.
+- An empty value in the config still needs a secret: it means "use the secret",
+  not "no value".
+- A variable whose secret is itself empty is left unset in the plan and the build
+  steps.
 - Secret values are not part of BuildKit's cache key. Every build with
   `railpack.envs` generates its plan again, but its build steps can still come
   from cache after a value changes. To prevent that, pass the build arg

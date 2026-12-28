@@ -109,7 +109,7 @@ func TestBuildPlanArgs(t *testing.T) {
 // reach the step only as secret references.
 func TestPlanStepDoesNotContainEnvValues(t *testing.T) {
 	config := Config{
-		Railpack: RailpackConfig{Envs: map[string]string{"NODE_ENV": "marker-1", "API_TOKEN": "marker-2"}},
+		Railpack: RailpackConfig{Envs: map[string]string{"NODE_ENV": "marker-1", "API_TOKEN": "marker-2", "NAME_ONLY": ""}},
 	}
 
 	args := buildPlanArgs(config)
@@ -140,6 +140,8 @@ func TestPlanStepDoesNotContainEnvValues(t *testing.T) {
 	wantSecrets := map[string]string{
 		"API_TOKEN": "/run/secrets/railpack-envs/API_TOKEN",
 		"NODE_ENV":  "/run/secrets/railpack-envs/NODE_ENV",
+		// An empty config value means "use the secret", so it needs one too.
+		"NAME_ONLY": "/run/secrets/railpack-envs/NAME_ONLY",
 	}
 	if !maps.Equal(secrets, wantSecrets) {
 		t.Errorf("secret mounts = %v, want %v", secrets, wantSecrets)
