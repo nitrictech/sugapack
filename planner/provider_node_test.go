@@ -9,6 +9,7 @@ import (
 	"github.com/railwayapp/railpack/core"
 	"github.com/railwayapp/railpack/core/app"
 	"github.com/railwayapp/railpack/core/logger"
+	"github.com/railwayapp/railpack/core/providers"
 	"github.com/stretchr/testify/require"
 )
 
@@ -82,4 +83,18 @@ func TestNodeStaticSiteWarningSilentForServerApps(t *testing.T) {
 	// SetBool only records a key when true, so a server app leaves it unset.
 	require.NotEqual(t, "true", result.Metadata["nodeIsSPA"])
 	require.NotContains(t, warnings(result), "static site")
+}
+
+// DefaultProviders is a hand-written copy of railpack's list, so a railpack bump
+// that adds or reorders a provider compiles fine while sugapack ignores it.
+func TestDefaultProvidersMatchRailpack(t *testing.T) {
+	names := func(list []providers.Provider) []string {
+		var out []string
+		for _, p := range list {
+			out = append(out, p.Name())
+		}
+		return out
+	}
+
+	require.Equal(t, names(providers.GetLanguageProviders()), names(DefaultProviders()))
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/railwayapp/railpack/core/providers/rust"
 	"github.com/railwayapp/railpack/core/providers/shell"
 	"github.com/railwayapp/railpack/core/providers/staticfile"
+	"github.com/railwayapp/railpack/core/providers/zig"
 )
 
 // GenerateBuildPlan mirrors railpack's core.GenerateBuildPlan but accepts an
@@ -35,7 +36,7 @@ import (
 // Callers wanting their own providers pass DefaultProviders() with entries
 // added or replaced.
 //
-// Adapted from github.com/railwayapp/railpack v0.36.4 core.GenerateBuildPlan.
+// Adapted from github.com/railwayapp/railpack v0.46.2 core.GenerateBuildPlan.
 // Keep in sync when bumping the railpack version.
 func GenerateBuildPlan(a *app.App, env *app.Environment, options *core.GenerateBuildPlanOptions, allProviders []providers.Provider) *core.BuildResult {
 	log := logger.NewLogger()
@@ -114,7 +115,7 @@ func GenerateBuildPlan(a *app.App, env *app.Environment, options *core.GenerateB
 // provider list as a parameter instead of hardcoding GetLanguageProviders().
 // This is the single hook the PR was trying to add upstream.
 //
-// Adapted from github.com/railwayapp/railpack v0.36.4 core.getProviders.
+// Adapted from github.com/railwayapp/railpack v0.46.2 core.getProviders.
 func selectProvider(ctx *generate.GenerateContext, config *c.Config, allProviders []providers.Provider) (providers.Provider, string) {
 	var providerToUse providers.Provider
 	var detectedProvider string
@@ -184,8 +185,8 @@ func capitalizeFirst(s string) string {
 // mirrors railpack's providers.GetLanguageProviders() with the Node provider
 // swapped for sugapack's wrapper. The list is reproduced explicitly (rather
 // than mutating the built-in slice) so the ordering — which determines
-// detection priority — is visible and any upstream drift shows up as a compile
-// error. Keep in sync with GetLanguageProviders when bumping railpack.
+// detection priority — is visible. TestDefaultProvidersMatchRailpack fails when
+// it drifts from GetLanguageProviders.
 //
 // The returned slice is freshly built, so callers may reorder or replace
 // entries before handing it to GenerateBuildPlan.
@@ -203,6 +204,7 @@ func DefaultProviders() []providers.Provider {
 		&sugapackNodeProvider{}, // wraps node.NodeProvider
 		&gleam.GleamProvider{},
 		&cpp.CppProvider{},
+		&zig.ZigProvider{},
 		&staticfile.StaticfileProvider{},
 		&shell.ShellProvider{},
 	}
