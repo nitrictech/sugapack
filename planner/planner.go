@@ -52,10 +52,8 @@ func Run(opts Options) error {
 		RailpackVersion: railpackVersion(),
 	}
 
-	result := GenerateBuildPlan(a, env, genOpts, DefaultProviders())
-	if result != nil {
-		printRailpackLogs(os.Stderr, result.Logs)
-	}
+	result, err := GenerateBuildPlan(a, env, genOpts, DefaultProviders())
+	printRailpackLogs(os.Stderr, result.Logs)
 	if err != nil {
 		// Transient failure (e.g. mise could not be reached), worth retrying.
 		return fmt.Errorf("plan generation failed, this may be transient: %w", err)

@@ -1,6 +1,7 @@
 package buildkit
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/moby/buildkit/client/llb"
@@ -98,6 +99,37 @@ func TestBuildPlanArgs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Args are part of the plan step's cache key, so map iteration order must not leak
+// into them.
+func TestBuildPlanArgsSortsEnvs(t *testing.T) {
+	config := Config{
+		Railpack: RailpackConfig{Envs: map[string]string{"C": "3", "A": "1", "D": "4", "B": "2"}},
+	}
+	want := []string{"sugapack", "plan", "/src", "--out", "/out/plan.json", "-e", "A=1", "-e", "B=2", "-e", "C=3", "-e", "D=4"}
+
+	if got := buildPlanArgs(config); !slices.Equal(got, want) {
+		t.Errorf("buildPlanArgs() = %v, want %v", got, want)
+	}
+}
+
+func TestPlanSourceDir(t *testing.T) {
+	tests := []struct {
+		config Config
+		want   string
+	}{
+		{config: Config{Repo: "https://github.com/user/widget.git"}, want: "/src/widget"},
+		{config: Config{Repo: "https://github.com/user/widget"}, want: "/src/widget"},
+		{config: Config{Repo: "https://github.com/user/widget.git", Context: "apps/web/"}, want: "/src/web"},
+		{config: Config{Repo: "https://github.com/user/widget.git", Context: "."}, want: "/src/widget"},
+	}
+
+	for _, tt := range tests {
+		if got := planSourceDir(tt.config); got != tt.want {
+			t.Errorf("planSourceDir(%+v) = %q, want %q", tt.config, got, tt.want)
+		}
 	}
 }
 

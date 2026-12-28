@@ -25,7 +25,7 @@ infra:
 		docker network create $(NETWORK)
 	@if ! docker inspect $(REGISTRY_C) >/dev/null 2>&1; then \
 		echo "Starting registry..."; \
-		docker run -d --name $(REGISTRY_C) --network $(NETWORK) registry:2; \
+		docker run -d --name $(REGISTRY_C) --network $(NETWORK) registry:3; \
 	elif [ "$$(docker inspect -f '{{.State.Running}}' $(REGISTRY_C))" != "true" ]; then \
 		docker start $(REGISTRY_C); \
 	else \

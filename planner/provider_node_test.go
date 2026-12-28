@@ -9,6 +9,7 @@ import (
 	"github.com/railwayapp/railpack/core"
 	"github.com/railwayapp/railpack/core/app"
 	"github.com/railwayapp/railpack/core/logger"
+	"github.com/railwayapp/railpack/core/providers"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,7 +30,8 @@ func planFor(t *testing.T, dir string) *core.BuildResult {
 	a, err := app.NewApp(dir)
 	require.NoError(t, err)
 	env := app.NewEnvironment(nil)
-	result := GenerateBuildPlan(a, env, &core.GenerateBuildPlanOptions{}, DefaultProviders())
+	result, err := GenerateBuildPlan(a, env, &core.GenerateBuildPlanOptions{}, DefaultProviders())
+	require.NoError(t, err)
 	printRailpackLogs(os.Stderr, result.Logs)
 	return result
 }
@@ -82,4 +84,45 @@ func TestNodeStaticSiteWarningSilentForServerApps(t *testing.T) {
 	// SetBool only records a key when true, so a server app leaves it unset.
 	require.NotEqual(t, "true", result.Metadata["nodeIsSPA"])
 	require.NotContains(t, warnings(result), "static site")
+}
+
+// DefaultProviders is a hand-written copy of railpack's list, so a railpack bump
+// that adds or reorders a provider compiles fine while sugapack ignores it.
+func TestDefaultProvidersMatchRailpack(t *testing.T) {
+	names := func(list []providers.Provider) []string {
+		var out []string
+		for _, p := range list {
+			out = append(out, p.Name())
+		}
+		return out
+	}
+
+	require.Equal(t, names(providers.GetLanguageProviders()), names(DefaultProviders()))
+}
+
+// GenerateBuildPlan is a hand-adapted copy of core.GenerateBuildPlan, so a step
+// added upstream is missing here until someone ports it.
+func TestPlanMatchesRailpack(t *testing.T) {
+	dir := writeFixture(t, map[string]string{
+		"package.json": `{"scripts": {"start": "node index.js"}}`,
+		"index.js":     ``,
+	})
+
+	for name, envs := range map[string]map[string]string{
+		"defaults":        {},
+		"caches disabled": {"RAILPACK_DISABLE_CACHES": "*"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, err := app.NewApp(dir)
+			require.NoError(t, err)
+			options := &core.GenerateBuildPlanOptions{}
+
+			want, err := core.GenerateBuildPlan(a, app.NewEnvironment(&envs), options)
+			require.NoError(t, err)
+			got, err := GenerateBuildPlan(a, app.NewEnvironment(&envs), options, DefaultProviders())
+			require.NoError(t, err)
+
+			require.Equal(t, want.Plan, got.Plan)
+		})
+	}
 }

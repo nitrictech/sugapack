@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/railwayapp/railpack/core"
@@ -8,6 +9,8 @@ import (
 	c "github.com/railwayapp/railpack/core/config"
 	"github.com/railwayapp/railpack/core/generate"
 	"github.com/railwayapp/railpack/core/logger"
+	"github.com/railwayapp/railpack/core/mise"
+	"github.com/railwayapp/railpack/core/plan"
 	"github.com/railwayapp/railpack/core/providers"
 	"github.com/railwayapp/railpack/core/providers/cpp"
 	"github.com/railwayapp/railpack/core/providers/deno"
@@ -23,6 +26,7 @@ import (
 	"github.com/railwayapp/railpack/core/providers/rust"
 	"github.com/railwayapp/railpack/core/providers/shell"
 	"github.com/railwayapp/railpack/core/providers/staticfile"
+	"github.com/railwayapp/railpack/core/providers/zig"
 )
 
 // GenerateBuildPlan mirrors railpack's core.GenerateBuildPlan but accepts an
@@ -35,21 +39,19 @@ import (
 // Callers wanting their own providers pass DefaultProviders() with entries
 // added or replaced.
 //
-// Adapted from github.com/railwayapp/railpack v0.36.4 core.GenerateBuildPlan.
+// Adapted from github.com/railwayapp/railpack v0.46.2 core.GenerateBuildPlan.
 // Keep in sync when bumping the railpack version.
-func GenerateBuildPlan(a *app.App, env *app.Environment, options *core.GenerateBuildPlanOptions, allProviders []providers.Provider) *core.BuildResult {
+func GenerateBuildPlan(a *app.App, env *app.Environment, options *core.GenerateBuildPlanOptions, allProviders []providers.Provider) (*core.BuildResult, error) {
 	log := logger.NewLogger()
 
 	config, err := core.GetConfig(a, env, options, log)
 	if err != nil {
-		log.LogError("%s", err.Error())
-		return &core.BuildResult{Success: false, Logs: log.Logs}
+		return failedBuildResult(log, err)
 	}
 
 	ctx, err := generate.NewGenerateContext(a, env, config, log)
 	if err != nil {
-		log.LogError("%s", err.Error())
-		return &core.BuildResult{Success: false, Logs: log.Logs}
+		return failedBuildResult(log, err)
 	}
 
 	if options.PreviousVersions != nil {
@@ -63,22 +65,19 @@ func GenerateBuildPlan(a *app.App, env *app.Environment, options *core.GenerateB
 
 	if providerToUse != nil {
 		if err := providerToUse.Plan(ctx); err != nil {
-			log.LogError("%s", err.Error())
-			return &core.BuildResult{Success: false, Logs: log.Logs}
+			return failedBuildResult(log, err)
 		}
 	}
 
 	// Support apps that declare a start command in a Procfile.
 	procfileProvider := &procfile.ProcfileProvider{}
 	if _, err := procfileProvider.Plan(ctx); err != nil {
-		log.LogError("%s", err.Error())
-		return &core.BuildResult{Success: false, Logs: log.Logs}
+		return failedBuildResult(log, err)
 	}
 
 	buildPlan, resolvedPackages, err := ctx.Generate()
 	if err != nil {
-		log.LogError("%s", err.Error())
-		return &core.BuildResult{Success: false, Logs: log.Logs}
+		return failedBuildResult(log, err)
 	}
 
 	railpackVersion := options.RailpackVersion
@@ -92,11 +91,19 @@ func GenerateBuildPlan(a *app.App, env *app.Environment, options *core.GenerateB
 		providerToUse.CleansePlan(buildPlan)
 	}
 
+	if env != nil {
+		disabledCaches, _ := env.GetConfigVariableList("DISABLE_CACHES")
+		if len(disabledCaches) > 1 && slices.Contains(disabledCaches, "*") {
+			log.LogWarn("RAILPACK_DISABLE_CACHES contains `*`; all other cache keys will be ignored.")
+		}
+		disablePlanCaches(buildPlan, disabledCaches)
+	}
+
 	if !core.ValidatePlan(buildPlan, a, log, &core.ValidatePlanOptions{
 		ErrorMissingStartCommand: options.ErrorMissingStartCommand,
 		ProviderToUse:            providerToUse,
 	}) {
-		return &core.BuildResult{Success: false, Logs: log.Logs}
+		return &core.BuildResult{Success: false, Logs: log.Logs}, nil
 	}
 
 	return &core.BuildResult{
@@ -107,6 +114,37 @@ func GenerateBuildPlan(a *app.App, env *app.Environment, options *core.GenerateB
 		DetectedProviders: []string{detectedProviderName},
 		Logs:              log.Logs,
 		Success:           true,
+	}, nil
+}
+
+// failedBuildResult mirrors railpack's unexported core.failedBuildResult: only
+// transient failures are returned as an error.
+func failedBuildResult(log *logger.Logger, err error) (*core.BuildResult, error) {
+	log.LogError("%s", err.Error())
+
+	result := &core.BuildResult{Success: false, Logs: log.Logs}
+	if mise.IsTemporary(err) {
+		return result, err
+	}
+	return result, nil
+}
+
+// disablePlanCaches mirrors railpack's unexported core.disablePlanCaches.
+func disablePlanCaches(buildPlan *plan.BuildPlan, disabledCaches []string) {
+	if slices.Contains(disabledCaches, "*") {
+		clear(buildPlan.Caches)
+		for i := range buildPlan.Steps {
+			buildPlan.Steps[i].Caches = nil
+		}
+		return
+	}
+
+	isDisabled := func(cache string) bool { return slices.Contains(disabledCaches, cache) }
+	for _, cache := range disabledCaches {
+		delete(buildPlan.Caches, cache)
+	}
+	for i := range buildPlan.Steps {
+		buildPlan.Steps[i].Caches = slices.DeleteFunc(buildPlan.Steps[i].Caches, isDisabled)
 	}
 }
 
@@ -114,7 +152,7 @@ func GenerateBuildPlan(a *app.App, env *app.Environment, options *core.GenerateB
 // provider list as a parameter instead of hardcoding GetLanguageProviders().
 // This is the single hook the PR was trying to add upstream.
 //
-// Adapted from github.com/railwayapp/railpack v0.36.4 core.getProviders.
+// Adapted from github.com/railwayapp/railpack v0.46.2 core.getProviders.
 func selectProvider(ctx *generate.GenerateContext, config *c.Config, allProviders []providers.Provider) (providers.Provider, string) {
 	var providerToUse providers.Provider
 	var detectedProvider string
@@ -184,8 +222,8 @@ func capitalizeFirst(s string) string {
 // mirrors railpack's providers.GetLanguageProviders() with the Node provider
 // swapped for sugapack's wrapper. The list is reproduced explicitly (rather
 // than mutating the built-in slice) so the ordering — which determines
-// detection priority — is visible and any upstream drift shows up as a compile
-// error. Keep in sync with GetLanguageProviders when bumping railpack.
+// detection priority — is visible. TestDefaultProvidersMatchRailpack fails when
+// it drifts from GetLanguageProviders.
 //
 // The returned slice is freshly built, so callers may reorder or replace
 // entries before handing it to GenerateBuildPlan.
@@ -203,6 +241,7 @@ func DefaultProviders() []providers.Provider {
 		&sugapackNodeProvider{}, // wraps node.NodeProvider
 		&gleam.GleamProvider{},
 		&cpp.CppProvider{},
+		&zig.ZigProvider{},
 		&staticfile.StaticfileProvider{},
 		&shell.ShellProvider{},
 	}
