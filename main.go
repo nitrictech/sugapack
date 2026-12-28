@@ -47,6 +47,10 @@ func main() {
 						Aliases: []string{"e"},
 						Usage:   "environment variables (KEY=VAL)",
 					},
+					&cli.StringFlag{
+						Name:  "envs-dir",
+						Usage: "directory of environment variables, one file per variable",
+					},
 				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					sourceDir := cmd.Args().First()
@@ -59,6 +63,7 @@ func main() {
 						BuildCmd:   cmd.String("build-cmd"),
 						StartCmd:   cmd.String("start-cmd"),
 						Envs:       cmd.StringSlice("env"),
+						EnvsDir:    cmd.String("envs-dir"),
 					})
 				},
 			},

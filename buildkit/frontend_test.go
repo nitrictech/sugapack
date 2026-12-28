@@ -1,10 +1,13 @@
 package buildkit
 
 import (
+	"bytes"
+	"maps"
 	"slices"
 	"testing"
 
 	"github.com/moby/buildkit/client/llb"
+	"github.com/moby/buildkit/solver/pb"
 	specs "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
@@ -102,17 +105,67 @@ func TestBuildPlanArgs(t *testing.T) {
 	}
 }
 
-// Args are part of the plan step's cache key, so map iteration order must not leak
-// into them.
-func TestBuildPlanArgsSortsEnvs(t *testing.T) {
+// BuildKit prints the plan step's command when planning fails, so variables must
+// reach the step only as secret references.
+func TestPlanStepDoesNotContainEnvValues(t *testing.T) {
 	config := Config{
-		Railpack: RailpackConfig{Envs: map[string]string{"C": "3", "A": "1", "D": "4", "B": "2"}},
+		Railpack: RailpackConfig{Envs: map[string]string{"NODE_ENV": "marker-1", "API_TOKEN": "marker-2"}},
 	}
-	want := []string{"sugapack", "plan", "/src", "--out", "/out/plan.json", "-e", "A=1", "-e", "B=2", "-e", "C=3", "-e", "D=4"}
 
-	if got := buildPlanArgs(config); !slices.Equal(got, want) {
-		t.Errorf("buildPlanArgs() = %v, want %v", got, want)
+	args := buildPlanArgs(config)
+	wantArgs := []string{"sugapack", "plan", "/src", "--out", "/out/plan.json", "--envs-dir", "/run/secrets/railpack-envs"}
+	if !slices.Equal(args, wantArgs) {
+		t.Errorf("buildPlanArgs() = %v, want %v", args, wantArgs)
 	}
+
+	secrets := map[string]string{}
+	for _, dt := range marshalPlanStep(t, config) {
+		if bytes.Contains(dt, []byte("marker-")) {
+			t.Errorf("plan step definition contains a variable's value: %q", dt)
+		}
+		var op pb.Op
+		if err := op.Unmarshal(dt); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range op.GetExec().GetMounts() {
+			if m.MountType != pb.MountType_SECRET {
+				continue
+			}
+			if m.SecretOpt.Optional {
+				t.Errorf("secret %s is optional, so a missing one would go unnoticed", m.SecretOpt.ID)
+			}
+			secrets[m.SecretOpt.ID] = m.Dest
+		}
+	}
+	wantSecrets := map[string]string{
+		"API_TOKEN": "/run/secrets/railpack-envs/API_TOKEN",
+		"NODE_ENV":  "/run/secrets/railpack-envs/NODE_ENV",
+	}
+	if !maps.Equal(secrets, wantSecrets) {
+		t.Errorf("secret mounts = %v, want %v", secrets, wantSecrets)
+	}
+}
+
+// Secret values are not part of the cache key, so identical definitions would
+// share a plan even when the values differ.
+func TestPlanStepIsUniqueOnlyWithEnvs(t *testing.T) {
+	withEnvs := Config{Railpack: RailpackConfig{Envs: map[string]string{"A": ""}}}
+	if slices.EqualFunc(marshalPlanStep(t, withEnvs), marshalPlanStep(t, withEnvs), bytes.Equal) {
+		t.Error("two builds with envs have the same plan step, want distinct steps")
+	}
+	if !slices.EqualFunc(marshalPlanStep(t, Config{}), marshalPlanStep(t, Config{}), bytes.Equal) {
+		t.Error("two builds without envs have distinct plan steps, want a cacheable step")
+	}
+}
+
+func marshalPlanStep(t *testing.T, config Config) [][]byte {
+	t.Helper()
+	opts := append([]llb.RunOption{llb.Args(buildPlanArgs(config))}, planEnvOptions(config)...)
+	def, err := llb.Scratch().Run(opts...).Root().Marshal(t.Context(), llb.LinuxAmd64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return def.Def
 }
 
 func TestPlanSourceDir(t *testing.T) {

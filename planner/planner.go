@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 
@@ -30,7 +31,11 @@ type Options struct {
 	OutputFile string
 	BuildCmd   string
 	StartCmd   string
-	Envs       []string
+	// Envs holds KEY=VALUE entries, or a bare KEY to inherit from the process.
+	Envs []string
+	// EnvsDir optionally names a directory with one file per variable: the file
+	// name is the variable name and the content is its value.
+	EnvsDir string
 }
 
 // Run runs railpack plan generation as a Go library call
@@ -44,6 +49,11 @@ func Run(opts Options) error {
 	env, err := app.FromEnvs(opts.Envs)
 	if err != nil {
 		return fmt.Errorf("creating environment: %w", err)
+	}
+	if opts.EnvsDir != "" {
+		if err := loadEnvsDir(env, opts.EnvsDir); err != nil {
+			return fmt.Errorf("loading environment from %s: %w", opts.EnvsDir, err)
+		}
 	}
 
 	genOpts := &core.GenerateBuildPlanOptions{
@@ -79,6 +89,25 @@ func Run(opts Options) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "Plan written to %s\n", opts.OutputFile)
+	return nil
+}
+
+// loadEnvsDir adds the variables stored in dir to env. Empty values are skipped,
+// as app.FromEnvs does for KEY= entries.
+func loadEnvsDir(env *app.Environment, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		value, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return err
+		}
+		if len(value) > 0 {
+			env.SetVariable(entry.Name(), string(value))
+		}
+	}
 	return nil
 }
 

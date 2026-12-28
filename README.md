@@ -71,7 +71,7 @@ The "Dockerfile" input is a JSON config:
     "buildCmd": "npm run build",
     "startCmd": "npm start",
     "envs": {
-      "NODE_ENV": "production"
+      "NODE_ENV": ""
     }
   }
 }
@@ -89,20 +89,22 @@ The "Dockerfile" input is a JSON config:
 
 ### Build-time variables
 
-Every key in `railpack.envs` becomes a BuildKit secret that the build steps
-read, so pass each one with `--secret` or the build fails with
+Every key in `railpack.envs` names a BuildKit secret that plan generation and
+the build steps read, so pass each one with `--secret` or the build fails with
 `secret NAME: not found`. They are not set in the final image.
 
 ```bash
 NODE_ENV=production buildctl build ... --secret id=NODE_ENV,env=NODE_ENV
 ```
 
-- The value written in `railpack.envs` is used to generate the plan and is
-  recorded in plain text in the build definition. The build steps use the value
-  passed with `--secret`.
-- Secret values are not part of BuildKit's cache key. Pass the build arg
-  `secrets-hash`, set to a value that changes when they do, or a changed
-  variable can reuse cached steps.
+- Only the names in `railpack.envs` are used, for the plan and for the build
+  steps. Values come from `--secret`, so leave them empty in the config
+  (`"NODE_ENV": ""`). The config is not a place for secrets.
+- A variable whose secret is empty is ignored.
+- Secret values are not part of BuildKit's cache key. Every build with
+  `railpack.envs` generates its plan again, but its build steps can still come
+  from cache after a value changes. To prevent that, pass the build arg
+  `secrets-hash`, set to a value that changes when the variables do.
 
 ## Local development
 
