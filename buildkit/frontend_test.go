@@ -115,6 +115,24 @@ func TestBuildPlanArgsSortsEnvs(t *testing.T) {
 	}
 }
 
+func TestPlanSourceDir(t *testing.T) {
+	tests := []struct {
+		config Config
+		want   string
+	}{
+		{config: Config{Repo: "https://github.com/user/widget.git"}, want: "/src/widget"},
+		{config: Config{Repo: "https://github.com/user/widget"}, want: "/src/widget"},
+		{config: Config{Repo: "https://github.com/user/widget.git", Context: "apps/web/"}, want: "/src/web"},
+		{config: Config{Repo: "https://github.com/user/widget.git", Context: "."}, want: "/src/widget"},
+	}
+
+	for _, tt := range tests {
+		if got := planSourceDir(tt.config); got != tt.want {
+			t.Errorf("planSourceDir(%+v) = %q, want %q", tt.config, got, tt.want)
+		}
+	}
+}
+
 func TestParsePlatform(t *testing.T) {
 	tests := []struct {
 		name string

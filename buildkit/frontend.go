@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -153,12 +154,13 @@ func fetchGitSource(config Config) llb.State {
 // generatePlan runs `sugapack plan` (embedded railpack) on the git-fetched source.
 // The binary calls core.GenerateBuildPlan() as a Go library — no separate railpack CLI needed.
 func generatePlan(ctx context.Context, c client.Client, sourceState llb.State, config Config, platform specs.Platform) (*plan.BuildPlan, error) {
+	sourceDir := planSourceDir(config)
 	planArgs := buildPlanArgs(config)
 
 	runOpts := []llb.RunOption{
 		llb.Args(planArgs),
 		llb.WithCustomName("[sugapack] generating railpack plan"),
-		llb.AddMount("/src", sourceState, llb.Readonly),
+		llb.AddMount(sourceDir, sourceState, llb.Readonly),
 	}
 
 	// Use the same image as the frontend (it contains both the frontend binary and railpack CLI).
@@ -204,9 +206,19 @@ func generatePlan(ctx context.Context, c client.Client, sourceState llb.State, c
 	return buildPlan, nil
 }
 
+// planSourceDir names the mount after the repo or context directory, because
+// railpack falls back to the directory name (e.g. for a Zig executable).
+func planSourceDir(config Config) string {
+	name := strings.TrimSuffix(path.Base(config.Repo), ".git")
+	if dir := path.Clean("/" + config.Context); dir != "/" {
+		name = path.Base(dir)
+	}
+	return path.Join("/src", name)
+}
+
 // buildPlanArgs constructs the args for the embedded plan subcommand.
 func buildPlanArgs(config Config) []string {
-	args := []string{"sugapack", "plan", "/src", "--out", "/out/plan.json"}
+	args := []string{"sugapack", "plan", planSourceDir(config), "--out", "/out/plan.json"}
 	if config.Railpack.BuildCmd != "" {
 		args = append(args, "--build-cmd", config.Railpack.BuildCmd)
 	}

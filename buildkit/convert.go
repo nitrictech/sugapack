@@ -37,6 +37,8 @@ type Image struct {
 func convertPlanToLLB(bp *plan.BuildPlan, sourceState llb.State, opts convertOptions) (*llb.State, *Image, error) {
 	platform := opts.Platform
 
+	sourceState = excludeFromSource(sourceState, bp.Exclude)
+
 	cacheStore := build_llb.NewBuildKitCacheStore(opts.CacheKey)
 	graph, err := build_llb.NewBuildGraph(bp, &sourceState, cacheStore, opts.SecretsHash, &platform, opts.GitHubToken, opts.NoCache)
 	if err != nil {
@@ -75,6 +77,18 @@ func convertPlanToLLB(bp *plan.BuildPlan, sourceState llb.State, opts convertOpt
 	}
 
 	return &state, &image, nil
+}
+
+// excludeFromSource drops the plan's exclude patterns from the source. railpack
+// applies them while loading a local context, which a git source never goes through.
+func excludeFromSource(source llb.State, patterns []string) llb.State {
+	if len(patterns) == 0 {
+		return source
+	}
+	return llb.Scratch().File(
+		llb.Copy(source, "/", "/", &llb.CopyInfo{CopyDirContentsOnly: true, ExcludePatterns: patterns}),
+		llb.WithCustomName("[sugapack] applying exclude patterns"),
+	)
 }
 
 // buildImageEnv constructs the final environment variable list for the image,

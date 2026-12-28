@@ -30,7 +30,8 @@ func planFor(t *testing.T, dir string) *core.BuildResult {
 	a, err := app.NewApp(dir)
 	require.NoError(t, err)
 	env := app.NewEnvironment(nil)
-	result := GenerateBuildPlan(a, env, &core.GenerateBuildPlanOptions{}, DefaultProviders())
+	result, err := GenerateBuildPlan(a, env, &core.GenerateBuildPlanOptions{}, DefaultProviders())
+	require.NoError(t, err)
 	printRailpackLogs(os.Stderr, result.Logs)
 	return result
 }
@@ -97,4 +98,31 @@ func TestDefaultProvidersMatchRailpack(t *testing.T) {
 	}
 
 	require.Equal(t, names(providers.GetLanguageProviders()), names(DefaultProviders()))
+}
+
+// GenerateBuildPlan is a hand-adapted copy of core.GenerateBuildPlan, so a step
+// added upstream is missing here until someone ports it.
+func TestPlanMatchesRailpack(t *testing.T) {
+	dir := writeFixture(t, map[string]string{
+		"package.json": `{"scripts": {"start": "node index.js"}}`,
+		"index.js":     ``,
+	})
+
+	for name, envs := range map[string]map[string]string{
+		"defaults":        {},
+		"caches disabled": {"RAILPACK_DISABLE_CACHES": "*"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, err := app.NewApp(dir)
+			require.NoError(t, err)
+			options := &core.GenerateBuildPlanOptions{}
+
+			want, err := core.GenerateBuildPlan(a, app.NewEnvironment(&envs), options)
+			require.NoError(t, err)
+			got, err := GenerateBuildPlan(a, app.NewEnvironment(&envs), options, DefaultProviders())
+			require.NoError(t, err)
+
+			require.Equal(t, want.Plan, got.Plan)
+		})
+	}
 }
