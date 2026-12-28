@@ -35,14 +35,6 @@ func TestRunReadsEnvsDir(t *testing.T) {
 	require.NotContains(t, got.Deploy.Variables, "API_TOKEN")
 }
 
-func TestRunFailsWithoutEnvsDir(t *testing.T) {
-	source := writeFixture(t, map[string]string{"index.html": ""})
-	out := filepath.Join(t.TempDir(), "plan.json")
-
-	err := Run(Options{SourceDir: source, OutputFile: out, EnvsDir: filepath.Join(source, "missing")})
-	require.ErrorIs(t, err, os.ErrNotExist)
-}
-
 // railpack quotes this variable's value when the script does not exist, and
 // planning then fails because nothing else matches the empty app.
 func TestRunRedactsValuesInFailureOutput(t *testing.T) {

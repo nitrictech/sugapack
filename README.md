@@ -91,26 +91,22 @@ The "Dockerfile" input is a JSON config:
 
 Every key in `railpack.envs` names a BuildKit secret that plan generation and
 the build steps read, so pass each one with `--secret` or the build fails with
-`secret NAME: not found`. They are not
-copied into the final image's environment, though railpack may set its own value
-for a variable of the same name, such as `NODE_ENV=production` for Node apps.
+`secret NAME: not found`. They are not copied into the final image's environment,
+though railpack may set its own value for the same name, such as
+`NODE_ENV=production` for Node apps.
 
 ```bash
 API_TOKEN=... buildctl build ... --secret id=API_TOKEN,env=API_TOKEN
 ```
 
-- Only the names in `railpack.envs` are used, for the plan and for the build
-  steps. Values come from `--secret`, so leave them empty in the config
-  (`"API_TOKEN": ""`). The config is not a place for secrets.
+- Only the names are used from the config, so leave the values empty
+  (`"API_TOKEN": ""`). An empty value still needs a secret; if the secret itself is
+  empty, the variable is left unset.
 - Variables that configure railpack, such as `RAILPACK_BUILD_CMD` and
   `RAILPACK_START_CMD`, become part of the plan, so their values can appear in
   build steps and in the image. Do not put secrets in them.
-- Values of four characters or more are replaced with the variable's name in
-  railpack's planning messages.
-- An empty value in the config still needs a secret: it means "use the secret",
-  not "no value".
-- A variable whose secret is itself empty is left unset in the plan and the build
-  steps.
+- railpack's planning messages show a variable's name instead of its value, except
+  for values under four characters.
 - Secret values are not part of BuildKit's cache key. Every build with
   `railpack.envs` generates its plan again, but its build steps can still come
   from cache after a value changes. To prevent that, pass the build arg

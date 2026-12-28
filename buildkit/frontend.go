@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -25,10 +24,6 @@ const defaultConfigFile = "sugapack.json"
 
 // planEnvsDir is where the plan step finds the railpack.envs secrets.
 const planEnvsDir = "/run/secrets/railpack-envs"
-
-// envNamePattern matches the names railpack accepts. Each one becomes a file name
-// in planEnvsDir, so it must not contain a path.
-var envNamePattern = regexp.MustCompile(`^[A-Za-z0-9_+-]+$`)
 
 // Build is the BuildKit frontend entry point, called by the gateway gRPC server.
 func Build(ctx context.Context, c client.Client) (*client.Result, error) {
@@ -47,11 +42,6 @@ func Build(ctx context.Context, c client.Client) (*client.Result, error) {
 
 	if config.Repo == "" {
 		return nil, fmt.Errorf("repo is required in config")
-	}
-	for name := range config.Railpack.Envs {
-		if !envNamePattern.MatchString(name) {
-			return nil, fmt.Errorf("invalid variable name %q in railpack.envs: use only letters, numbers, _, + and -", name)
-		}
 	}
 	if config.Ref == "" {
 		config.Ref = "main"

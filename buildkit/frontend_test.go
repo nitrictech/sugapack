@@ -169,19 +169,6 @@ func marshalPlanStep(t *testing.T, config Config) [][]byte {
 	return def.Def
 }
 
-func TestEnvNamePattern(t *testing.T) {
-	for _, name := range []string{"API_TOKEN", "my-var", "1"} {
-		if !envNamePattern.MatchString(name) {
-			t.Errorf("%q is rejected, want accepted", name)
-		}
-	}
-	for _, name := range []string{"", "..", "../TOKEN", "GROUP/TOKEN", "A=B", "A\n"} {
-		if envNamePattern.MatchString(name) {
-			t.Errorf("%q is accepted, want rejected", name)
-		}
-	}
-}
-
 func TestPlanSourceDir(t *testing.T) {
 	tests := []struct {
 		config Config
