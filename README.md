@@ -71,7 +71,7 @@ The "Dockerfile" input is a JSON config:
     "buildCmd": "npm run build",
     "startCmd": "npm start",
     "envs": {
-      "NODE_ENV": "production"
+      "API_TOKEN": ""
     }
   }
 }
@@ -89,20 +89,28 @@ The "Dockerfile" input is a JSON config:
 
 ### Build-time variables
 
-Every key in `railpack.envs` becomes a BuildKit secret that the build steps
-read, so pass each one with `--secret` or the build fails with
-`secret NAME: not found`. They are not set in the final image.
+Every key in `railpack.envs` names a BuildKit secret that plan generation and
+the build steps read, so pass each one with `--secret` or the build fails with
+`secret NAME: not found`. They are not copied into the final image's environment,
+though railpack may set its own value for the same name, such as
+`NODE_ENV=production` for Node apps.
 
 ```bash
-NODE_ENV=production buildctl build ... --secret id=NODE_ENV,env=NODE_ENV
+API_TOKEN=... buildctl build ... --secret id=API_TOKEN,env=API_TOKEN
 ```
 
-- The value written in `railpack.envs` is used to generate the plan and is
-  recorded in plain text in the build definition. The build steps use the value
-  passed with `--secret`.
-- Secret values are not part of BuildKit's cache key. Pass the build arg
-  `secrets-hash`, set to a value that changes when they do, or a changed
-  variable can reuse cached steps.
+- Only the names are used from the config, so leave the values empty
+  (`"API_TOKEN": ""`). An empty value still needs a secret; if the secret itself is
+  empty, the variable is left unset.
+- Variables that configure railpack, such as `RAILPACK_BUILD_CMD` and
+  `RAILPACK_START_CMD`, become part of the plan, so their values can appear in
+  build steps and in the image. Do not put secrets in them.
+- railpack's planning messages show a variable's name instead of its value, except
+  for values under four characters.
+- Secret values are not part of BuildKit's cache key. Every build with
+  `railpack.envs` generates its plan again, but its build steps can still come
+  from cache after a value changes. To prevent that, pass the build arg
+  `secrets-hash`, set to a value that changes when the variables do.
 
 ## Local development
 

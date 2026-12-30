@@ -15,11 +15,15 @@ import (
 	"github.com/moby/buildkit/client/llb"
 	"github.com/moby/buildkit/exporter/containerimage/exptypes"
 	"github.com/moby/buildkit/frontend/gateway/client"
+	"github.com/moby/buildkit/identity"
 	specs "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/railwayapp/railpack/core/plan"
 )
 
 const defaultConfigFile = "sugapack.json"
+
+// planEnvsDir is where the plan step finds the railpack.envs secrets.
+const planEnvsDir = "/run/secrets/railpack-envs"
 
 // Build is the BuildKit frontend entry point, called by the gateway gRPC server.
 func Build(ctx context.Context, c client.Client) (*client.Result, error) {
@@ -154,15 +158,6 @@ func fetchGitSource(config Config) llb.State {
 // generatePlan runs `sugapack plan` (embedded railpack) on the git-fetched source.
 // The binary calls core.GenerateBuildPlan() as a Go library — no separate railpack CLI needed.
 func generatePlan(ctx context.Context, c client.Client, sourceState llb.State, config Config, platform specs.Platform) (*plan.BuildPlan, error) {
-	sourceDir := planSourceDir(config)
-	planArgs := buildPlanArgs(config)
-
-	runOpts := []llb.RunOption{
-		llb.Args(planArgs),
-		llb.WithCustomName("[sugapack] generating railpack plan"),
-		llb.AddMount(sourceDir, sourceState, llb.Readonly),
-	}
-
 	// Use the same image as the frontend (it contains both the frontend binary and railpack CLI).
 	// The "source" opt is the image reference buildkitd resolved for this frontend.
 	plannerImage := c.BuildOpts().Opts["source"]
@@ -171,7 +166,7 @@ func generatePlan(ctx context.Context, c client.Client, sourceState llb.State, c
 	}
 
 	planState := llb.Image(plannerImage, llb.Platform(platform)).
-		Run(runOpts...).
+		Run(planRunOptions(sourceState, config)...).
 		AddMount("/out", llb.Scratch())
 
 	def, err := planState.Marshal(ctx, llb.Platform(platform))
@@ -206,6 +201,16 @@ func generatePlan(ctx context.Context, c client.Client, sourceState llb.State, c
 	return buildPlan, nil
 }
 
+// planRunOptions defines the step that runs `sugapack plan` on the source.
+func planRunOptions(sourceState llb.State, config Config) []llb.RunOption {
+	opts := []llb.RunOption{
+		llb.Args(buildPlanArgs(config)),
+		llb.WithCustomName("[sugapack] generating railpack plan"),
+		llb.AddMount(planSourceDir(config), sourceState, llb.Readonly),
+	}
+	return append(opts, planEnvOptions(config)...)
+}
+
 // planSourceDir names the mount after the repo or context directory, because
 // railpack falls back to the directory name (e.g. for a Zig executable).
 func planSourceDir(config Config) string {
@@ -225,10 +230,32 @@ func buildPlanArgs(config Config) []string {
 	if config.Railpack.StartCmd != "" {
 		args = append(args, "--start-cmd", config.Railpack.StartCmd)
 	}
-	for _, k := range slices.Sorted(maps.Keys(config.Railpack.Envs)) {
-		args = append(args, "-e", k+"="+config.Railpack.Envs[k])
+	if len(config.Railpack.Envs) > 0 {
+		args = append(args, "--envs-dir", planEnvsDir)
 	}
 	return args
+}
+
+// planEnvOptions gives the plan step the variables in railpack.envs as BuildKit
+// secrets, one file per variable. The values in the config are never used, because
+// anything in the step definition can be printed in build output.
+//
+// The secrets are files rather than environment variables so that a user's PATH
+// or GITHUB_TOKEN cannot affect the planner process or the tools it runs.
+func planEnvOptions(config Config) []llb.RunOption {
+	if len(config.Railpack.Envs) == 0 {
+		return nil
+	}
+
+	// Secret values are not part of BuildKit's cache key, so a changed value would
+	// reuse the old plan. The unique ID prevents that. llb.IgnoreCache is not
+	// enough: BuildKit still merges identical steps of builds running at the same
+	// time, which would give one build a plan made from another build's values.
+	opts := []llb.RunOption{llb.AddEnv("SUGAPACK_PLAN_ID", identity.NewID())}
+	for _, name := range slices.Sorted(maps.Keys(config.Railpack.Envs)) {
+		opts = append(opts, llb.AddSecret(path.Join(planEnvsDir, name), llb.SecretID(name)))
+	}
+	return opts
 }
 
 // noCacheRequested reports whether the client asked for a cacheless build.

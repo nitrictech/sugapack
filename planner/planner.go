@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/railwayapp/railpack/core"
@@ -30,7 +33,11 @@ type Options struct {
 	OutputFile string
 	BuildCmd   string
 	StartCmd   string
-	Envs       []string
+	// Envs holds KEY=VALUE entries, or a bare KEY to inherit from the process.
+	Envs []string
+	// EnvsDir optionally names a directory with one file per variable: the file
+	// name is the variable name and the content is its value.
+	EnvsDir string
 }
 
 // Run runs railpack plan generation as a Go library call
@@ -45,6 +52,11 @@ func Run(opts Options) error {
 	if err != nil {
 		return fmt.Errorf("creating environment: %w", err)
 	}
+	if opts.EnvsDir != "" {
+		if err := loadEnvsDir(env, opts.EnvsDir); err != nil {
+			return fmt.Errorf("loading environment from %s: %w", opts.EnvsDir, err)
+		}
+	}
 
 	genOpts := &core.GenerateBuildPlanOptions{
 		BuildCommand:    opts.BuildCmd,
@@ -53,10 +65,14 @@ func Run(opts Options) error {
 	}
 
 	result, err := GenerateBuildPlan(a, env, genOpts, DefaultProviders())
+	redactor := newValueRedactor(env.Variables)
+	for i := range result.Logs {
+		result.Logs[i].Msg = redactor.Replace(result.Logs[i].Msg)
+	}
 	printRailpackLogs(os.Stderr, result.Logs)
 	if err != nil {
 		// Transient failure (e.g. mise could not be reached), worth retrying.
-		return fmt.Errorf("plan generation failed, this may be transient: %w", err)
+		return fmt.Errorf("plan generation failed, this may be transient: %s", redactor.Replace(err.Error()))
 	}
 	if !result.Success {
 		return fmt.Errorf("plan generation failed: %s", railpackErrorSummary(result.Logs))
@@ -79,6 +95,52 @@ func Run(opts Options) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "Plan written to %s\n", opts.OutputFile)
+	return nil
+}
+
+// minRedactedLength keeps values like "1" or "20" readable. Replacing them would
+// garble unrelated text such as version numbers.
+const minRedactedLength = 4
+
+// newValueRedactor replaces variable values with the variable's name in brackets.
+// railpack quotes some values in its messages, and variables may be secrets.
+func newValueRedactor(variables map[string]string) *strings.Replacer {
+	values := map[string]string{}
+	for name, value := range variables {
+		// railpack trims a value before using it.
+		if value = strings.TrimSpace(value); len(value) >= minRedactedLength {
+			values[value] = "[" + name + "]"
+		}
+	}
+
+	// The replacer prefers earlier pairs, so a value that starts with another
+	// value has to come first.
+	longestFirst := slices.SortedFunc(maps.Keys(values), func(a, b string) int {
+		return len(b) - len(a)
+	})
+	var pairs []string
+	for _, value := range longestFirst {
+		pairs = append(pairs, value, values[value])
+	}
+	return strings.NewReplacer(pairs...)
+}
+
+// loadEnvsDir adds the variables stored in dir to env. Empty values are skipped,
+// as app.FromEnvs does for KEY= entries.
+func loadEnvsDir(env *app.Environment, dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		value, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return err
+		}
+		if len(value) > 0 {
+			env.SetVariable(entry.Name(), string(value))
+		}
+	}
 	return nil
 }
 
